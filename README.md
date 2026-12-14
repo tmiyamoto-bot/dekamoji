@@ -6,7 +6,7 @@
 
 [アプリを使う](https://tmiyamoto-bot.github.io/dekamoji/)
 
-![Screenshot](./screenshot.png)
+![Screenshot](./screenshot.jpeg)
 
 ## Features
 
