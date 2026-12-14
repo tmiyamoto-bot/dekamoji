@@ -257,14 +257,6 @@ document.getElementById('clear').onclick = () => {
   }
 };
 
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    active = false;
-    if (recognition) recognition.abort();
-    status.textContent =
-      '● タップして音声認識開始';
-  }
-});
 </script>
 </body>
 </html>
