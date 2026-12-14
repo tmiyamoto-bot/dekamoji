@@ -11,9 +11,7 @@
 <title>でか文字筆談</title>
 
 <style>
-* {
-  box-sizing: border-box;
-}
+* { box-sizing: border-box; }
 
 body {
   margin: 0;
@@ -36,32 +34,32 @@ body {
 #header {
   display: flex;
   align-items: center;
+  gap: 10px;
   padding: 6px 12px;
-  gap: 8px;
-  min-height: 38px;
+  min-height: 36px;
   flex-shrink: 0;
 }
 
 #status {
   flex: 1;
-  font-size: 14px;
   color: #16803c;
+  font-size: 14px;
   cursor: pointer;
 }
 
 #version {
+  color: #999;
   font-size: 12px;
-  color: #888;
+  cursor: pointer;
 }
 
 .small {
   background: #f5f5f5;
-  color: #555;
+  color: #666;
   border: 1px solid #ddd;
   border-radius: 6px;
   padding: 5px 10px;
   font-size: 13px;
-  white-space: nowrap;
 }
 
 #diagnostic {
@@ -70,8 +68,7 @@ body {
   padding: 8px;
   background: #f5f5f5;
   border-radius: 6px;
-  font-size: 13px;
-  overflow-wrap: anywhere;
+  font-size: 12px;
 }
 
 #meter {
@@ -89,11 +86,12 @@ body {
 }
 
 #log {
-  white-space: pre-wrap;
-  max-height: 110px;
+  max-height: 100px;
   overflow: auto;
-  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: #555;
+  font-size: 11px;
 }
 
 #screen {
@@ -110,7 +108,7 @@ body {
   width: 96%;
   font-weight: 800;
   text-align: center;
-  line-height: 1.2;
+  line-height: 1.15;
   color: black;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -146,16 +144,14 @@ canvas {
 
   <div id="header">
     <div id="status">● タップして音声認識開始</div>
-    <div id="version">Ver.0.5</div>
-    <button class="small" id="test">マイク診断</button>
+    <div id="version">Ver.1.0</div>
     <button class="small" id="update">↻ 更新</button>
   </div>
 
   <div id="diagnostic">
-    <div id="micStatus">マイク診断待機中</div>
-    <div id="meter">
-      <div id="level"></div>
-    </div>
+    <button class="small" id="test">マイク診断</button>
+    <span id="micStatus"></span>
+    <div id="meter"><div id="level"></div></div>
     <div id="log"></div>
   </div>
 
@@ -170,52 +166,82 @@ canvas {
 
 <script>
 
-const words = document.getElementById('words');
-const screen = document.getElementById('screen');
-const status = document.getElementById('status');
-const canvas = document.getElementById('ink');
-const ctx = canvas.getContext('2d');
+const $ = id => document.getElementById(id);
 
-const diagnostic = document.getElementById('diagnostic');
-const micStatus = document.getElementById('micStatus');
-const level = document.getElementById('level');
-const logBox = document.getElementById('log');
-const testButton = document.getElementById('test');
+const words = $('words');
+const screen = $('screen');
+const status = $('status');
+const canvas = $('ink');
+const ctx = canvas.getContext('2d');
+const diagnostic = $('diagnostic');
 
 function log(message) {
-  const time = new Date().toLocaleTimeString('ja-JP');
-  const lines = logBox.textContent.split('\n').slice(-14);
-  lines.push(time + ' ' + message);
-  logBox.textContent = lines.join('\n');
-  logBox.scrollTop = logBox.scrollHeight;
+  const lines = $('log').textContent
+    .split('\n').slice(-19);
+
+  lines.push(
+    new Date().toLocaleTimeString('ja-JP')
+    + ' ' + message
+  );
+
+  $('log').textContent = lines.join('\n');
+  $('log').scrollTop = $('log').scrollHeight;
 }
 
-// 文字サイズ
+// 文字サイズの自動調整
 
 function fit() {
-  let size = Math.min(
-    screen.clientWidth,
-    screen.clientHeight
-  ) * 0.85;
+  let low = 8;
+  let high = Math.max(
+    8,
+    Math.min(screen.clientWidth,
+             screen.clientHeight)
+  );
 
-  words.style.fontSize = size + 'px';
+  while (high - low > 1) {
+    const mid = (low + high) / 2;
+    words.style.fontSize = mid + 'px';
 
-  while (
-    words.scrollHeight > screen.clientHeight * 0.95
-    && size > 12
-  ) {
-    size -= 2;
-    words.style.fontSize = size + 'px';
+    if (
+      words.scrollHeight <= screen.clientHeight * 0.95 &&
+      words.scrollWidth <= words.clientWidth + 1
+    ) {
+      low = mid;
+    } else {
+      high = mid;
+    }
   }
+
+  words.style.fontSize = low + 'px';
 }
 
-// 描画
+// 自由描画
 
 function resize() {
-  canvas.width = screen.clientWidth * devicePixelRatio;
-  canvas.height = screen.clientHeight * devicePixelRatio;
+  const old = document.createElement('canvas');
 
-  ctx.scale(devicePixelRatio, devicePixelRatio);
+  old.width = canvas.width;
+  old.height = canvas.height;
+
+  if (old.width && old.height) {
+    old.getContext('2d').drawImage(canvas, 0, 0);
+  }
+
+  const dpr = window.devicePixelRatio || 1;
+
+  canvas.width = Math.round(screen.clientWidth * dpr);
+  canvas.height = Math.round(screen.clientHeight * dpr);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  if (old.width && old.height) {
+    ctx.drawImage(
+      old, 0, 0,
+      screen.clientWidth,
+      screen.clientHeight
+    );
+  }
+
   ctx.strokeStyle = '#d71920';
   ctx.lineWidth = 5;
   ctx.lineCap = 'round';
@@ -258,62 +284,74 @@ const SR =
 let recognition = null;
 let active = false;
 let savedText = '';
+let currentFinal = '';
 let generation = 0;
 let restartTimer = null;
 let preparing = false;
-let pendingStream = null;
+let testing = false;
+
+function setStatus(text, error = false) {
+  status.textContent = text;
+  status.style.color =
+    error ? '#b71c1c' : '#16803c';
+}
+
+function render(text) {
+  words.textContent = text;
+  fit();
+}
 
 function stopSpeech() {
   active = false;
   generation++;
   clearTimeout(restartTimer);
 
-  if (pendingStream) {
-    pendingStream.getTracks().forEach(t => t.stop());
-    pendingStream = null;
-  }
+  savedText += currentFinal;
+  currentFinal = '';
 
   if (recognition) {
     recognition.abort();
   }
 
-  words.textContent = savedText;
-  fit();
+  render(savedText);
 
-  status.textContent =
-    '● タップして音声認識開始';
+  setStatus('● タップして音声認識開始');
 }
 
 function start() {
-
   if (!SR) {
     active = false;
-    status.textContent = '音声認識非対応';
+    setStatus('音声認識非対応', true);
     return;
   }
 
-  if (!active || recognition || document.hidden) return;
+  if (
+    !active ||
+    recognition ||
+    testing ||
+    document.hidden
+  ) return;
 
   const token = generation;
   const r = new SR();
 
   recognition = r;
+  currentFinal = '';
 
   r.lang = 'ja-JP';
-  r.continuous = false;
+  r.continuous = true;
   r.interimResults = true;
 
-  let finalText = '';
   let stage = '開始待機';
 
-  status.textContent = '● 音声認識を準備中';
+  setStatus('● 音声認識を準備中');
   log('音声認識API起動');
 
   r.onstart = () => {
     if (token !== generation) return;
     stage = '認識開始';
+    setStatus('● 音声認識中');
     log(stage);
-    status.textContent = '● 音声認識中';
   };
 
   r.onaudiostart = () => {
@@ -334,15 +372,10 @@ function start() {
     log(stage);
   };
 
-  r.onaudioend = () => {
-    log('マイク終了');
-  };
-
   r.onresult = e => {
-
     if (token !== generation) return;
 
-    finalText = '';
+    let finalText = '';
     let interim = '';
 
     for (let i = 0; i < e.results.length; i++) {
@@ -355,34 +388,43 @@ function start() {
       }
     }
 
-    words.textContent =
-      savedText + finalText + interim;
-
-    fit();
-    log('認識結果取得');
+    currentFinal = finalText;
+    render(savedText + finalText + interim);
   };
 
   r.onerror = e => {
-
     if (token !== generation) return;
 
     log(
-      'ERROR: ' + e.error +
-      ' / ' + stage +
-      ' / ' + (e.message || '詳細なし')
+      e.error + ' / ' + stage +
+      ' / ' + (e.message || '')
     );
 
     if (e.error === 'no-speech') return;
 
     active = false;
 
-    status.textContent =
-      '再開するにはタップ：' +
-      e.error + '（' + stage + '）';
+    if (/Siri|Dictation/i.test(e.message || '')) {
+      setStatus(
+        'Siri・音声入力の設定を確認してください',
+        true
+      );
+    } else if (
+      e.error === 'not-allowed' ||
+      e.error === 'service-not-allowed'
+    ) {
+      setStatus('音声認識の許可を確認してください', true);
+    } else if (e.error === 'network') {
+      setStatus('通信エラー：タップして再開', true);
+    } else {
+      setStatus(
+        'タップして再開：' + e.error,
+        true
+      );
+    }
   };
 
   r.onend = () => {
-
     log('音声認識終了');
 
     if (recognition === r) {
@@ -390,14 +432,14 @@ function start() {
     }
 
     if (token === generation) {
-      savedText += finalText;
-      words.textContent = savedText;
-      fit();
+      savedText += currentFinal;
+      currentFinal = '';
+      render(savedText);
     }
 
-    if (active && !document.hidden) {
+    if (active && !document.hidden && !testing) {
       clearTimeout(restartTimer);
-      restartTimer = setTimeout(start, 1000);
+      restartTimer = setTimeout(start, 500);
     }
   };
 
@@ -406,16 +448,14 @@ function start() {
   } catch (e) {
     recognition = null;
     active = false;
-    status.textContent =
-      '開始失敗：' + e.name;
-    log(e.name + ': ' + e.message);
+    setStatus('開始失敗：' + e.name, true);
+    log(e.message);
   }
 }
 
-// マイク初期化後に音声認識を開始
+// マイク初期化
 
 async function prepareAndStart() {
-
   if (preparing || recognition || testing) return;
 
   preparing = true;
@@ -423,31 +463,25 @@ async function prepareAndStart() {
 
   const token = generation;
 
-  status.textContent = '● マイク初期化中';
+  setStatus('● マイク初期化中');
 
   try {
-
     const stream =
       await navigator.mediaDevices.getUserMedia({
         audio: true
       });
 
-    if (token !== generation || !active || document.hidden) {
-      stream.getTracks().forEach(t => t.stop());
-      return;
-    }
+    stream.getTracks().forEach(t => t.stop());
 
-    pendingStream = stream;
+    if (
+      token !== generation ||
+      !active ||
+      document.hidden
+    ) return;
+
     log('マイク初期化成功');
 
-    stream.getTracks().forEach(t => t.stop());
-    pendingStream = null;
-
-    log('マイク解放');
-
-    await new Promise(resolve => {
-      setTimeout(resolve, 500);
-    });
+    await new Promise(r => setTimeout(r, 500));
 
     if (
       token === generation &&
@@ -458,14 +492,11 @@ async function prepareAndStart() {
     }
 
   } catch (e) {
-
     if (token !== generation) return;
 
     active = false;
-    status.textContent =
-      'マイク初期化失敗：' + e.name;
-
-    log(e.name + ': ' + e.message);
+    setStatus('マイク初期化失敗：' + e.name, true);
+    log(e.message);
 
   } finally {
     preparing = false;
@@ -473,10 +504,8 @@ async function prepareAndStart() {
 }
 
 status.onclick = () => {
-
   if (testing) {
     stopMicTest();
-    status.textContent = '● 再度タップして音声認識開始';
     return;
   }
 
@@ -487,18 +516,54 @@ status.onclick = () => {
   }
 };
 
-// マイク単独診断
+// 消去：認識は継続
 
-let testing = false;
+$('clear').onclick = () => {
+  savedText = '';
+  currentFinal = '';
+  render('');
+
+  ctx.clearRect(
+    0, 0,
+    screen.clientWidth,
+    screen.clientHeight
+  );
+
+  if (preparing) return;
+
+  generation++;
+
+  if (recognition) {
+    recognition.abort();
+  } else if (active) {
+    clearTimeout(restartTimer);
+    start();
+  }
+};
+
+// 隠し診断パネル
+
+$('version').onclick = () => {
+  const opening =
+    diagnostic.style.display !== 'block';
+
+  diagnostic.style.display =
+    opening ? 'block' : 'none';
+
+  if (!opening && testing) {
+    stopMicTest();
+  }
+
+  resize();
+};
+
 let testStream = null;
 let audioContext = null;
-let analyser = null;
 let animationId = null;
-let testGeneration = 0;
 let testTimer = null;
+let testGeneration = 0;
 
 function stopMicTest() {
-
   testing = false;
   testGeneration++;
 
@@ -515,17 +580,12 @@ function stopMicTest() {
     audioContext = null;
   }
 
-  analyser = null;
-
-  level.style.width = '0%';
-  testButton.textContent = 'マイク診断';
-  micStatus.textContent = 'マイク診断終了';
-
-  log('診断用マイク解放');
+  $('level').style.width = '0%';
+  $('test').textContent = 'マイク診断';
+  $('micStatus').textContent = '診断終了';
 }
 
 async function startMicTest() {
-
   if (testing || preparing) return;
 
   stopSpeech();
@@ -533,14 +593,10 @@ async function startMicTest() {
   testing = true;
   const token = ++testGeneration;
 
-  diagnostic.style.display = 'block';
-  testButton.textContent = '診断停止';
-  micStatus.textContent = 'マイク接続中';
+  $('test').textContent = '診断停止';
+  $('micStatus').textContent = '接続中';
 
   try {
-
-    // 音声認識の終了を待つ
-
     for (let i = 0; recognition && i < 20; i++) {
       await new Promise(r => setTimeout(r, 100));
     }
@@ -576,78 +632,52 @@ async function startMicTest() {
 
     if (!testing || token !== testGeneration) return;
 
-    analyser = audioContext.createAnalyser();
+    const analyser = audioContext.createAnalyser();
     analyser.fftSize = 1024;
 
     const source =
-      audioContext.createMediaStreamSource(testStream);
+      audioContext.createMediaStreamSource(stream);
 
     source.connect(analyser);
 
-    const data = new Float32Array(analyser.fftSize);
-
-    let detected = false;
-
-    log('マイク診断開始');
+    const data =
+      new Float32Array(analyser.fftSize);
 
     function measure() {
-
       if (!testing || token !== testGeneration) return;
 
       analyser.getFloatTimeDomainData(data);
 
       let sum = 0;
 
-      for (let i = 0; i < data.length; i++) {
-        sum += data[i] * data[i];
+      for (const value of data) {
+        sum += value * value;
       }
 
       const rms = Math.sqrt(sum / data.length);
 
-      const percent = Math.min(
-        100,
-        rms * 500
-      );
+      $('level').style.width =
+        Math.min(100, rms * 500) + '%';
 
-      level.style.width = percent + '%';
-
-      if (rms > 0.005) {
-        detected = true;
-      }
-
-      micStatus.textContent =
-        'マイク接続成功 / 入力値：' +
-        rms.toFixed(4) +
-        (detected ? ' / 音声検出あり' : ' / 話してください');
+      $('micStatus').textContent =
+        '入力値：' + rms.toFixed(4);
 
       animationId = requestAnimationFrame(measure);
     }
 
     measure();
 
-    // 診断用マイクは30秒で自動停止
-
-    testTimer = setTimeout(() => {
-      if (testing && token === testGeneration) {
-        stopMicTest();
-      }
-    }, 30000);
+    testTimer = setTimeout(stopMicTest, 30000);
 
   } catch (e) {
-
     if (token !== testGeneration) return;
-
     stopMicTest();
-
-    micStatus.textContent =
-      'マイク診断失敗：' + e.name;
-
-    log(e.name + ': ' + e.message);
+    $('micStatus').textContent = '診断失敗';
+    log(e.message);
   }
 }
 
-testButton.onclick = () => {
-
+$('test').onclick = () => {
   if (testing) {
     stopMicTest();
   } else {
@@ -655,75 +685,37 @@ testButton.onclick = () => {
   }
 };
 
-// 消去
-
-document.getElementById('clear').onclick = () => {
-
-  generation++;
-  savedText = '';
-  words.textContent = '';
-
-  ctx.clearRect(
-    0, 0,
-    canvas.width,
-    canvas.height
-  );
-
-  if (preparing) {
-    stopSpeech();
-    return;
-  }
-
-  if (recognition) {
-    recognition.abort();
-  } else if (active) {
-    start();
-  }
-};
-
 // バックグラウンド時の停止
 
 document.addEventListener('visibilitychange', () => {
-
   if (document.hidden) {
-
-    log('バックグラウンド移行');
     stopSpeech();
-
-    if (testing) {
-      stopMicTest();
-    }
+    if (testing) stopMicTest();
   }
+});
+
+window.addEventListener('pagehide', () => {
+  stopSpeech();
+  if (testing) stopMicTest();
 });
 
 // 強制更新
 
-document.getElementById('update').onclick = () => {
-
+$('update').onclick = () => {
   stopSpeech();
-
-  if (testing) {
-    stopMicTest();
-  }
+  if (testing) stopMicTest();
 
   location.replace(
     location.pathname + '?v=' + Date.now()
   );
 };
 
-// 起動環境を記録
-
-const standalone =
-  navigator.standalone === true ||
-  window.matchMedia('(display-mode: standalone)').matches;
-
+log('Ver.1.0');
 log(
-  standalone
-    ? 'Webアプリとして起動'
-    : 'ブラウザとして起動'
+  navigator.standalone
+    ? 'Webアプリ起動'
+    : 'ブラウザ起動'
 );
-
-log('Ver.0.5');
 
 </script>
 </body>
