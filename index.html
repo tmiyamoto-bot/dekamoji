@@ -1,0 +1,270 @@
+
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="でか文字筆談">
+<meta name="theme-color" content="#ffffff">
+<title>でか文字筆談</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: white;
+  font-family: sans-serif;
+  overflow: hidden;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#app {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+#status {
+  flex-shrink: 0;
+  min-height: 32px;
+  padding: 6px 12px;
+  font-size: 14px;
+  color: #16803c;
+  cursor: pointer;
+}
+#screen {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+#words {
+  width: 96%;
+  font-weight: 800;
+  text-align: center;
+  line-height: 1.2;
+  color: black;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+#clear {
+  flex-shrink: 0;
+  width: calc(100% - 16px);
+  height: 76px;
+  margin: 8px;
+  background: #c62828;
+  color: white;
+  border: none;
+  border-radius: 12px;
+  font-size: 36px;
+  font-weight: bold;
+  touch-action: manipulation;
+}
+</style>
+</head>
+
+<body>
+<div id="app">
+  <div id="status">
+    ● タップして音声認識開始
+  </div>
+  <div id="screen">
+    <div id="words"></div>
+    <canvas id="ink"></canvas>
+  </div>
+  <button id="clear">消去</button>
+</div>
+
+<script>
+const words = document.getElementById('words');
+const screen = document.getElementById('screen');
+const status = document.getElementById('status');
+const canvas = document.getElementById('ink');
+const ctx = canvas.getContext('2d');
+
+function fit() {
+  let size = Math.min(
+    screen.clientWidth,
+    screen.clientHeight
+  ) * 0.85;
+
+  words.style.fontSize = size + 'px';
+
+  while (
+    words.scrollHeight > screen.clientHeight * 0.95 &&
+    size > 12
+  ) {
+    size -= 2;
+    words.style.fontSize = size + 'px';
+  }
+}
+
+function resize() {
+  canvas.width = screen.clientWidth * devicePixelRatio;
+  canvas.height = screen.clientHeight * devicePixelRatio;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+  ctx.strokeStyle = '#d71920';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  fit();
+}
+
+window.addEventListener('resize', resize);
+resize();
+
+let drawing = false;
+
+canvas.onpointerdown = e => {
+  drawing = true;
+  canvas.setPointerCapture(e.pointerId);
+  ctx.beginPath();
+  ctx.moveTo(e.offsetX, e.offsetY);
+  ctx.lineTo(e.offsetX + 0.1, e.offsetY);
+  ctx.stroke();
+};
+
+canvas.onpointermove = e => {
+  if (!drawing) return;
+  ctx.lineTo(e.offsetX, e.offsetY);
+  ctx.stroke();
+};
+
+canvas.onpointerup =
+canvas.onpointercancel = () => drawing = false;
+
+const SR = window.SpeechRecognition ||
+           window.webkitSpeechRecognition;
+
+let recognition = null;
+let active = false;
+let savedText = '';
+let generation = 0;
+
+function start() {
+  if (!SR) {
+    status.textContent = '音声認識非対応';
+    return;
+  }
+
+  if (!active || recognition) return;
+
+  const token = generation;
+  const r = new SR();
+
+  recognition = r;
+  r.lang = 'ja-JP';
+  r.continuous = true;
+  r.interimResults = true;
+
+  let finalText = '';
+
+  r.onstart = () => {
+    status.textContent = '● 音声認識中';
+  };
+
+  r.onresult = e => {
+    if (token !== generation) return;
+
+    finalText = '';
+    let interim = '';
+
+    for (let i = 0; i < e.results.length; i++) {
+      const result = e.results[i];
+
+      if (result.isFinal) {
+        finalText += result[0].transcript;
+      } else {
+        interim += result[0].transcript;
+      }
+    }
+
+    words.textContent =
+      savedText + finalText + interim;
+
+    fit();
+  };
+
+  r.onerror = e => {
+    if (token !== generation) return;
+
+    if (e.error !== 'no-speech') {
+      active = false;
+      status.textContent =
+        '再開するにはタップ：' + e.error;
+    }
+  };
+
+  r.onend = () => {
+    if (recognition === r) recognition = null;
+
+    if (token === generation) {
+      savedText += finalText;
+    }
+
+    if (active) {
+      setTimeout(start, 250);
+    }
+  };
+
+  try {
+    r.start();
+  } catch (e) {
+    recognition = null;
+    active = false;
+    status.textContent = 'タップして再開';
+  }
+}
+
+status.onclick = () => {
+  active = !active;
+
+  if (active) {
+    start();
+  } else {
+    if (recognition) recognition.stop();
+    status.textContent =
+      '● タップして音声認識開始';
+  }
+};
+
+document.getElementById('clear').onclick = () => {
+  generation++;
+  savedText = '';
+  words.textContent = '';
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (recognition) {
+    recognition.abort();
+  } else if (active) {
+    start();
+  }
+};
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    active = false;
+    if (recognition) recognition.abort();
+    status.textContent =
+      '● タップして音声認識開始';
+  }
+});
+</script>
+</body>
+</html>
