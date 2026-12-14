@@ -170,7 +170,7 @@ function start() {
 
   recognition = r;
   r.lang = 'ja-JP';
-  r.continuous = true;
+  r.continuous = false;
   r.interimResults = true;
 
   let finalText = '';
@@ -219,7 +219,7 @@ function start() {
     }
 
     if (active) {
-      setTimeout(start, 250);
+      setTimeout(start, 1000);
     }
   };
 
@@ -240,7 +240,7 @@ status.onclick = () => {
   } else {
     if (recognition) recognition.stop();
     status.textContent =
-      '● タップして音声認識開始';
+      '● Ver.0.3 タップして音声認識開始';
   }
 };
 
