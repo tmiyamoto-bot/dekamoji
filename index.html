@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="ja">
 <head>
@@ -145,12 +144,13 @@ canvas {
 
   <div id="header">
     <div id="status">● タップして音声認識開始</div>
-    <div id="version">Ver.1.0</div>
+    <div id="version">Ver.1.1-rc1</div>
     <button class="small" id="update">↻ 更新</button>
   </div>
 
   <div id="diagnostic">
     <button class="small" id="test">マイク診断</button>
+    <label><input type="checkbox" id="single">一文ずつ自動再開</label>
     <span id="micStatus"></span>
     <div id="meter"><div id="level"></div></div>
     <div id="log"></div>
@@ -302,163 +302,180 @@ function render(text) {
   fit();
 }
 
-function stopSpeech() {
-  active = false;
-  generation++;
-  clearTimeout(restartTimer);
+const single = $('single');
+single.checked = /iPad/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let watchdog = null;
+let failures = 0;
+let session = 0;
 
+function release(abort = true) {
+  clearTimeout(watchdog);
+  clearTimeout(restartTimer);
+  const old = recognition;
+  recognition = null;
   savedText += currentFinal;
   currentFinal = '';
-
-  if (recognition) {
-    recognition.abort();
-  }
-
   render(savedText);
+  if (old && abort) {
+    try { old.abort(); } catch { log('停止通知なし'); }
+  }
+}
 
+function stopSpeech() {
+  active = preparing = false;
+  generation++;
+  release();
   setStatus('● タップして音声認識開始');
 }
 
+function restart(failed = false) {
+  if (!active || testing || document.hidden) return;
+  if (failed && ++failures > 2) {
+    active = false;
+    setStatus('認識停止：タップして再開', true);
+    log('自動再試行の上限');
+    return;
+  }
+  clearTimeout(restartTimer);
+  setStatus('● 再開準備中');
+  restartTimer = setTimeout(start, failed ? 800 * failures : 500);
+}
+
 function start() {
+  if (!active || recognition || testing || document.hidden) return;
   if (!SR) {
     active = false;
     setStatus('音声認識非対応', true);
     return;
   }
-
-  if (
-    !active ||
-    recognition ||
-    testing ||
-    document.hidden
-  ) return;
-
-  const token = generation;
-  const r = new SR();
-
+  let r;
+  try {
+    r = new SR();
+    r.lang = 'ja-JP';
+    r.continuous = !single.checked;
+    r.interimResults = true;
+  } catch (e) {
+    active = false;
+    setStatus('開始失敗：' + e.name, true);
+    return;
+  }
   recognition = r;
-  currentFinal = '';
+  const id = ++session;
+  const live = () => recognition === r;
+  const trace = s => log('#' + id + ' ' + s);
+  const since = Date.now();
+  let received = false;
+  let started = false;
 
-  r.lang = 'ja-JP';
-  r.continuous = true;
-  r.interimResults = true;
+  function finish(reason, failed, abort = true) {
+    if (!live()) return;
+    trace(reason);
+    release(abort);
+    restart(failed);
+  }
 
-  let stage = '開始待機';
+  function arm(ms, reason, failed) {
+    clearTimeout(watchdog);
+    watchdog = setTimeout(() => finish(reason, failed), ms);
+  }
 
   setStatus('● 音声認識を準備中');
-  log('音声認識API起動');
+  trace(single.checked ? '一文ずつ' : '連続');
+  arm(12000, '開始通知なし', true);
 
-  r.onstart = () => {
-    if (token !== generation) return;
-    stage = '認識開始';
+  function ready() {
+    if (!live() || started) return;
+    started = true;
     setStatus('● 音声認識中');
-    log(stage);
-  };
+    trace('開始');
+    arm(30000, '入力待ち更新', true);
+  }
 
-  r.onaudiostart = () => {
-    if (token !== generation) return;
-    stage = 'マイク開始';
-    log(stage);
-  };
-
-  r.onsoundstart = () => {
-    if (token !== generation) return;
-    stage = '音検出';
-    log(stage);
-  };
+  r.onstart = r.onaudiostart = ready;
 
   r.onspeechstart = () => {
-    if (token !== generation) return;
-    stage = '発話検出';
-    log(stage);
+    if (!live()) return;
+    ready();
+    trace('発話');
+    arm(15000, '結果なし', true);
+  };
+
+  r.onspeechend = () => {
+    if (live() && single.checked) arm(3500, '発話終了後の待機超過', !received);
+  };
+
+  r.onaudioend = () => {
+    if (live()) arm(1800, '終了通知なし', !received);
   };
 
   r.onresult = e => {
-    if (token !== generation) return;
+    if (!live()) return;
+    ready();
+    let finalText = '', interim = '';
 
-    let finalText = '';
-    let interim = '';
-
-    for (let i = 0; i < e.results.length; i++) {
-      const result = e.results[i];
-
-      if (result.isFinal) {
-        finalText += result[0].transcript;
-      } else {
-        interim += result[0].transcript;
-      }
+    for (const result of Array.from(e.results)) {
+      if (result.isFinal) finalText += result[0].transcript;
+      else interim += result[0].transcript;
     }
 
+    if (finalText || interim) failures = 0;
+    received = received || !!finalText;
     currentFinal = finalText;
     render(savedText + finalText + interim);
+
+    if (finalText && !interim && single.checked) {
+      finish('確定', false);
+    } else {
+      arm(interim ? 12000 : 30000, '認識更新待ち超過', !received);
+    }
   };
 
   r.onerror = e => {
-    if (token !== generation) return;
+    if (!live()) return;
+    trace(e.error);
 
-    log(
-      e.error + ' / ' + stage +
-      ' / ' + (e.message || '')
-    );
+    if (['no-speech', 'aborted', 'network'].includes(e.error)) {
+      finish('再試行', e.error !== 'no-speech' || Date.now() - since < 2000);
+      return;
+    }
 
-    if (e.error === 'no-speech') return;
-
-    active = false;
+    stopSpeech();
 
     if (/Siri|Dictation/i.test(e.message || '')) {
-      setStatus(
-        'Siri・音声入力の設定を確認してください',
-        true
-      );
-    } else if (
-      e.error === 'not-allowed' ||
-      e.error === 'service-not-allowed'
-    ) {
+      setStatus('Siri・音声入力の設定を確認してください', true);
+    } else if (['not-allowed','service-not-allowed'].includes(e.error)) {
       setStatus('音声認識の許可を確認してください', true);
-    } else if (e.error === 'network') {
-      setStatus('通信エラー：タップして再開', true);
     } else {
-      setStatus(
-        'タップして再開：' + e.error,
-        true
-      );
+      setStatus('タップして再開：' + e.error, true);
     }
   };
 
-  r.onend = () => {
-    log('音声認識終了');
+  r.onend = () => finish('終了', !received && Date.now() - since < 2000, false);
 
-    if (recognition === r) {
-      recognition = null;
-    }
-
-    if (token === generation) {
-      savedText += currentFinal;
-      currentFinal = '';
-      render(savedText);
-    }
-
-    if (active && !document.hidden && !testing) {
-      clearTimeout(restartTimer);
-      restartTimer = setTimeout(start, 500);
-    }
-  };
-
-  try {
-    r.start();
-  } catch (e) {
-    recognition = null;
-    active = false;
-    setStatus('開始失敗：' + e.name, true);
-    log(e.message);
+  try { r.start(); }
+  catch (e) {
+    if (e.name === 'NotAllowedError' || e.name === 'SecurityError') {
+      stopSpeech();
+      setStatus('音声認識の許可を確認してください', true);
+    } else finish(e.name, true);
   }
 }
+
+single.onchange = () => {
+  if (active && !preparing) {
+    release();
+    failures = 0;
+    restart();
+  }
+};
 
 // マイク初期化
 
 async function prepareAndStart() {
   if (preparing || recognition || testing) return;
 
+  failures = 0;
   preparing = true;
   active = true;
 
@@ -497,10 +514,10 @@ async function prepareAndStart() {
 
     active = false;
     setStatus('マイク初期化失敗：' + e.name, true);
-    log(e.message);
+    log(e.name);
 
   } finally {
-    preparing = false;
+    if (token === generation) preparing = false;
   }
 }
 
@@ -532,14 +549,9 @@ $('clear').onclick = () => {
 
   if (preparing) return;
 
-  generation++;
-
-  if (recognition) {
-    recognition.abort();
-  } else if (active) {
-    clearTimeout(restartTimer);
-    start();
-  }
+  release();
+  failures = 0;
+  if (active) restart();
 };
 
 // 隠し診断パネル
@@ -674,7 +686,7 @@ async function startMicTest() {
     if (token !== testGeneration) return;
     stopMicTest();
     $('micStatus').textContent = '診断失敗';
-    log(e.message);
+    log(e.name);
   }
 }
 
@@ -711,7 +723,7 @@ $('update').onclick = () => {
   );
 };
 
-log('Ver.1.0');
+log('Ver.1.1-rc1');
 log(
   navigator.standalone
     ? 'Webアプリ起動'
