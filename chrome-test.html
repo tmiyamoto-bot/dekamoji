@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="でか文字筆談">
+<meta name="theme-color" content="#ffffff">
+<title>でか文字筆談</title>
+<link rel="apple-touch-icon" href="./icon.png">
+
+<style>
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: white;
+  font-family: sans-serif;
+  overflow: hidden;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#app {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+#header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  min-height: 36px;
+  flex-shrink: 0;
+}
+
+#status {
+  flex: 1;
+  color: #16803c;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+#version {
+  color: #999;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.small {
+  background: #f5f5f5;
+  color: #666;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 5px 10px;
+  font-size: 13px;
+}
+
+#diagnostic {
+  display: none;
+  margin: 0 12px;
+  padding: 8px;
+  background: #f5f5f5;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+#meter {
+  height: 8px;
+  background: #ddd;
+  border-radius: 4px;
+  margin: 6px 0;
+  overflow: hidden;
+}
+
+#level {
+  width: 0%;
+  height: 100%;
+  background: #16803c;
+}
+
+#log {
+  max-height: 100px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: #555;
+  font-size: 11px;
+}
+
+#screen {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+#words {
+  width: 96%;
+  font-weight: 800;
+  text-align: center;
+  line-height: 1.15;
+  color: black;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+#clear {
+  flex-shrink: 0;
+  width: calc(100% - 16px);
+  height: 76px;
+  margin: 8px;
+  background: #c62828;
+  color: white;
+  border: none;
+  border-radius: 12px;
+  font-size: 36px;
+  font-weight: bold;
+  touch-action: manipulation;
+}
+#options {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:4px 12px;font-size:14px}
+#options[hidden] {display:none}
+#options button {color:#174b73;background:#edf5fd;border:1px solid #bdd5ed;padding:8px;border-radius:8px}
+#options button[aria-pressed=true] {color:white;background:#174b73}
+#inputText {margin:4px 12px;font-size:18px;min-height:38px}
+</style>
+</head>
+
+<body>
+
+<div id="app">
+
+  <div id="header">
+    <div id="status">● タップして音声認識開始</div>
+    <div id="version">Ver.1.1.1-rc1</div>
+    <button class="small" id="update">↻ 更新</button>
+  </div>
+
+  <div id="options" hidden>
+    <button id="cue" aria-pressed="false">合図ありで開始</button>
+    <button id="keyboard">キーボード入力</button>
+    <span id="tip">合図モードでは毎回「はい」と音が出ます</span>
+  </div>
+  <input hidden id="inputText" aria-label="筆談入力" placeholder="キーボードのマイクで音声入力" autocomplete="off" spellcheck="false">
+  <div id="diagnostic">
+    <button class="small" id="showOptions">入力方式</button>
+    <button class="small" id="test">マイク診断</button>
+    <span id="micStatus"></span>
+    <div id="meter"><div id="level"></div></div>
+    <div id="log"></div>
+  </div>
+
+  <div id="screen">
+    <div id="words"></div>
+    <canvas id="ink"></canvas>
+  </div>
+
+  <button id="clear">消去</button>
+
+</div>
+
+<script>
+
+const $ = id => document.getElementById(id);
+
+const words = $('words');
+const screen = $('screen');
+const status = $('status');
+const canvas = $('ink');
+const ctx = canvas.getContext('2d');
+const diagnostic = $('diagnostic');
+
+function log(message) {
+  const lines = $('log').textContent
+    .split('\n').slice(-19);
+
+  lines.push(
+    new Date().toLocaleTimeString('ja-JP')
+    + ' ' + message
+  );
+
+  $('log').textContent = lines.join('\n');
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+// 文字サイズの自動調整
+
+function fit() {
+  let low = 8;
+  let high = Math.max(
+    8,
+    Math.min(screen.clientWidth,
+             screen.clientHeight)
+  );
+
+  while (high - low > 1) {
+    const mid = (low + high) / 2;
+    words.style.fontSize = mid + 'px';
+
+    if (
+      words.scrollHeight <= screen.clientHeight * 0.95 &&
+      words.scrollWidth <= words.clientWidth + 1
+    ) {
+      low = mid;
+    } else {
+      high = mid;
+    }
+  }
+
+  words.style.fontSize = low + 'px';
+}
+
+// 自由描画
+
+function resize() {
+  const old = document.createElement('canvas');
+
+  old.width = canvas.width;
+  old.height = canvas.height;
+
+  if (old.width && old.height) {
+    old.getContext('2d').drawImage(canvas, 0, 0);
+  }
+
+  const dpr = window.devicePixelRatio || 1;
+
+  canvas.width = Math.round(screen.clientWidth * dpr);
+  canvas.height = Math.round(screen.clientHeight * dpr);
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  if (old.width && old.height) {
+    ctx.drawImage(
+      old, 0, 0,
+      screen.clientWidth,
+      screen.clientHeight
+    );
+  }
+
+  ctx.strokeStyle = '#d71920';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  fit();
+}
+
+window.addEventListener('resize', resize);
+resize();
+
+let drawing = false;
+
+canvas.onpointerdown = e => {
+  drawing = true;
+  canvas.setPointerCapture(e.pointerId);
+  ctx.beginPath();
+  ctx.moveTo(e.offsetX, e.offsetY);
+  ctx.lineTo(e.offsetX + 0.1, e.offsetY);
+  ctx.stroke();
+};
+
+canvas.onpointermove = e => {
+  if (!drawing) return;
+  ctx.lineTo(e.offsetX, e.offsetY);
+  ctx.stroke();
+};
+
+canvas.onpointerup =
+canvas.onpointercancel = () => {
+  drawing = false;
+};
+
+// 音声認識
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null, active = false, testing = false;
+let savedText = '', currentFinal = '';
+let restartTimer, watchdog, session = 0, failures = 0;
+let clearDisplay = () => render('');
+
+function setStatus(text, error = false) {
+  status.textContent = text;
+  status.style.color = error ? '#b71c1c' : '#16803c';
+}
+function render(text) {
+  words.textContent = text;
+  fit();
+}
+
+const chromeIOS = /CriOS/i.test(navigator.userAgent) || new URLSearchParams(location.search).get('chrome') === '1';
+const inputText = $('inputText');
+$('options').hidden = !chromeIOS;
+let cueMode = false, cueVoice = null, speechTimer, hintTimer;
+function cancelCue() {
+  if (!cueVoice) return;
+  cueVoice = null;
+  window.speechSynthesis.cancel();
+}
+function scheduleHint() {
+  clearTimeout(hintTimer);
+  if (!chromeIOS && !cueMode) return;
+  hintTimer = setTimeout(() => {
+    if (active && recognition) {
+      log('15秒間結果なし');
+      setStatus('● 入力待ち（反応しない時は入力方式を変更）');
+    }
+  }, 15000);
+}
+function release(abort) {
+  clearTimeout(speechTimer);
+  clearTimeout(hintTimer);
+  cancelCue();
+  clearTimeout(watchdog);
+  clearTimeout(restartTimer);
+  const old = recognition;
+  recognition = null;
+  clearDisplay = () => render('');
+  savedText += currentFinal;
+  currentFinal = '';
+  render(savedText);
+  if (abort && old) {
+    try { old.abort(); } catch { log('停止失敗'); }
+  }
+}
+
+function stopSpeech() {
+  active = false;
+  release(true);
+  setStatus('● タップして音声認識開始');
+}
+
+function start() {
+  if (!active || recognition || testing || document.hidden || cueVoice) return;
+  if (!cueMode) return listen();
+  function unavailable() {
+    stopSpeech();
+    setStatus('合図を再生できません。通常モードに戻してください', true);
+  }
+  try {
+    const voice = new SpeechSynthesisUtterance('はい');
+    voice.lang = 'ja-JP';
+    voice.rate = 1.3;
+    cueVoice = voice;
+    setStatus('合図の後にお話しください');
+    log('合図');
+    voice.onend = () => {
+      if (cueVoice !== voice) return;
+      cueVoice = null;
+      clearTimeout(watchdog);
+      if (active && !document.hidden) listen();
+    };
+    voice.onerror = () => { if (cueVoice === voice) unavailable(); };
+    watchdog = setTimeout(unavailable, 6000);
+    window.speechSynthesis.speak(voice);
+  } catch { unavailable(); }
+}
+
+function listen() {
+  if (recognition || testing || document.hidden) return;
+  if (!SR) {
+    stopSpeech();
+    $('options').hidden = false;
+    return setStatus('音声認識非対応', true);
+  }
+  active = true;
+  const id = ++session;
+  const trace = msg => log('#' + id + ' ' + msg);
+  const since = Date.now();
+  let started = false, received = false, r;
+  let failedError = false;
+  let results = [], skip = 0, prefix = '';
+  const live = () => recognition === r && active;
+  function finish(failed, abort = false) {
+    if (!live()) return;
+    release(abort);
+    if (failed && ++failures > 2) {
+      active = false;
+      setStatus('認識停止：タップして再開', true);
+      return;
+    }
+    setStatus('● 再開準備中');
+    restartTimer = setTimeout(start, failed ? 900 * failures : 500);
+  }
+  function ready() {
+    if (!live() || started) return;
+    started = true;
+    clearTimeout(watchdog);
+    trace('開始 +' + (Date.now() - since) + 'ms');
+    scheduleHint();
+    setStatus('● 音声認識中');
+  }
+  try {
+    r = new SR();
+    recognition = r;
+    r.lang = 'ja-JP';
+    r.continuous = !cueMode;
+    r.interimResults = true;
+    // 同じ認識セッション内で、消去済みの結果を非表示にする。
+    clearDisplay = () => {
+      skip = results.filter(x => x.final).length;
+      prefix = results.slice(skip).map(x => x.text).join('');
+      render('');
+      trace('表示消去');
+    };
+    r.onstart = ready;
+    r.onaudiostart = () => { if (live()) { ready(); trace('マイク開始'); } };
+    r.onspeechstart = () => {
+      if (!live()) return;
+      ready();
+      trace('発話');
+      if (chromeIOS && !cueMode) {
+        clearTimeout(speechTimer);
+        speechTimer = setTimeout(() => {
+          if (live()) {
+            trace('発話後に結果なし');
+            finish(true, true);
+          }
+        }, 15000);
+      }
+    };
+    r.onresult = e => {
+      if (!live()) return;
+      ready();
+      if (!received) trace('結果受信');
+      clearTimeout(speechTimer);
+      scheduleHint();
+      setStatus('● 音声認識中');
+      results = Array.from(e.results, x => ({
+        final: x.isFinal, text: x[0].transcript
+      }));
+      if (results.length < skip) {
+        skip = 0;
+        prefix = '';
+      }
+      if (results.some(x => x.text)) {
+        failures = 0;
+        received = true;
+      }
+      const pending = results.slice(skip);
+      let finalText = pending.filter(x => x.final).map(x => x.text).join('');
+      let interim = pending.filter(x => !x.final).map(x => x.text).join('');
+      // 消去時に未確定だった部分は、同じ文が伸びた場合に追記分だけ表示。
+      if (prefix) {
+        if (!pending.length) prefix = '';
+        else if ((finalText + interim).startsWith(prefix)) {
+          interim = interim.slice(Math.max(0, prefix.length - finalText.length));
+          finalText = finalText.slice(prefix.length);
+        } else if (pending[0].final) {
+          finalText = finalText.slice(pending[0].text.length);
+          skip++;
+          prefix = '';
+        } else {
+          interim = '';
+        }
+      }
+      if (finalText !== currentFinal) trace('確定');
+      currentFinal = finalText;
+      render(savedText + finalText + interim);
+    };
+    r.onaudioend = () => {
+      if (!live()) return;
+      trace('音声入力終了');
+      clearTimeout(speechTimer);
+      clearTimeout(watchdog);
+      watchdog = setTimeout(() => finish(failedError || !received, true), 2500);
+    };
+    r.onend = () => {
+      if (!live()) return;
+      trace('終了');
+      finish(failedError || (!received && (cueMode || Date.now() - since < 2000)));
+    };
+    r.onerror = e => {
+      if (!live()) return;
+      trace(e.error);
+      if (['no-speech','network','aborted'].includes(e.error)) {
+        if (!chromeIOS && !cueMode) {
+          finish(e.error !== 'no-speech' || Date.now() - since < 2000, true);
+          return;
+        }
+        // 可能な限りブラウザの終了通知を待ち、停止操作の重複を防ぐ。
+        failedError = e.error !== 'no-speech' || Date.now() - since < 2000;
+        clearTimeout(speechTimer);
+        clearTimeout(watchdog);
+        watchdog = setTimeout(() => finish(failedError, true), 2500);
+        return;
+      }
+      stopSpeech();
+      setStatus(/Siri|Dictation/i.test(e.message || '') ?
+        'Siri・音声入力を確認' : 'タップして再開：' + e.error, true);
+    };
+    setStatus('● 音声認識を準備中');
+    trace(cueMode ? '単発認識を要求' : '連続認識を要求');
+    watchdog = setTimeout(() => {
+      if (!live()) return;
+      trace('開始通知なし');
+      if (chromeIOS && !cueMode && failures < 1) {
+        finish(true, true);
+        return;
+      }
+      stopSpeech();
+      setStatus('開始できません。タップして再開', true);
+    }, 20000);
+    r.start();
+  } catch (e) {
+    stopSpeech();
+    trace(e.name);
+    setStatus('開始失敗：' + e.name + ' タップで再開', true);
+  }
+}
+
+// タップから直接開始。getUserMedia は診断時だけ使用。
+status.onclick = () => {
+  if (testing) return stopMicTest();
+  if (active) return stopSpeech();
+  closeKeyboard();
+  failures = 0;
+  active = true;
+  start();
+};
+
+function closeKeyboard() {
+  inputText.blur();
+  inputText.hidden = true;
+  inputText.value = '';
+  $('keyboard').textContent = 'キーボード入力';
+  fit();
+}
+$('showOptions').onclick = () => {
+  $('options').hidden = !$('options').hidden;
+  if ($('options').hidden) closeKeyboard();
+  resize();
+};
+$('cue').onclick = () => {
+  if (testing) stopMicTest();
+  stopSpeech();
+  closeKeyboard();
+  cueMode = !cueMode;
+  $('cue').setAttribute('aria-pressed', String(cueMode));
+  $('cue').textContent = cueMode ? '通常モードに戻す' : '合図ありで開始';
+  $('tip').textContent = cueMode ? '「はい」の後に一文ずつ話してください' : '合図モードでは毎回「はい」と音が出ます';
+  active = true;
+  failures = 0;
+  start();
+};
+$('keyboard').onclick = () => {
+  if (!inputText.hidden) { closeKeyboard(); resize(); return; }
+  if (testing) stopMicTest();
+  stopSpeech();
+  inputText.hidden = false;
+  inputText.value = savedText;
+  $('keyboard').textContent = '入力を閉じる';
+  inputText.focus();
+  resize();
+};
+inputText.oninput = () => {
+  if (!inputText.hidden) { savedText = inputText.value; render(savedText); }
+};
+$('clear').onclick = () => {
+  inputText.value = '';
+  savedText = currentFinal = '';
+  clearDisplay();
+  ctx.clearRect(0, 0, screen.clientWidth, screen.clientHeight);
+};
+
+// 隠し診断パネル
+
+$('version').onclick = () => {
+  const opening =
+    diagnostic.style.display !== 'block';
+
+  diagnostic.style.display =
+    opening ? 'block' : 'none';
+
+  if (!opening && testing) {
+    stopMicTest();
+  }
+
+  resize();
+};
+
+let testStream = null;
+let audioContext = null;
+let animationId = null;
+let testTimer = null;
+let testGeneration = 0;
+
+function stopMicTest() {
+  testing = false;
+  testGeneration++;
+
+  clearTimeout(testTimer);
+  cancelAnimationFrame(animationId);
+
+  if (testStream) {
+    testStream.getTracks().forEach(t => t.stop());
+    testStream = null;
+  }
+
+  if (audioContext) {
+    audioContext.close().catch(() => {});
+    audioContext = null;
+  }
+
+  $('level').style.width = '0%';
+  $('test').textContent = 'マイク診断';
+  $('micStatus').textContent = '診断終了';
+}
+
+async function startMicTest() {
+  if (testing) return;
+
+  stopSpeech();
+
+  testing = true;
+  const token = ++testGeneration;
+
+  $('test').textContent = '診断停止';
+  $('micStatus').textContent = '接続中';
+
+  try {
+    for (let i = 0; recognition && i < 20; i++) {
+      await new Promise(r => setTimeout(r, 100));
+    }
+
+    if (!testing || token !== testGeneration) return;
+
+    if (recognition) {
+      throw new Error('音声認識が終了していません');
+    }
+
+    const stream =
+      await navigator.mediaDevices.getUserMedia({
+        audio: true
+      });
+
+    if (
+      !testing ||
+      token !== testGeneration ||
+      document.hidden
+    ) {
+      stream.getTracks().forEach(t => t.stop());
+      return;
+    }
+
+    testStream = stream;
+
+    const AC =
+      window.AudioContext ||
+      window.webkitAudioContext;
+
+    audioContext = new AC();
+    await audioContext.resume();
+
+    if (!testing || token !== testGeneration) return;
+
+    const analyser = audioContext.createAnalyser();
+    analyser.fftSize = 1024;
+
+    const source =
+      audioContext.createMediaStreamSource(stream);
+
+    source.connect(analyser);
+
+    const data =
+      new Float32Array(analyser.fftSize);
+
+    function measure() {
+      if (!testing || token !== testGeneration) return;
+
+      analyser.getFloatTimeDomainData(data);
+
+      let sum = 0;
+
+      for (const value of data) {
+        sum += value * value;
+      }
+
+      const rms = Math.sqrt(sum / data.length);
+
+      $('level').style.width =
+        Math.min(100, rms * 500) + '%';
+
+      $('micStatus').textContent =
+        '入力値：' + rms.toFixed(4);
+
+      animationId = requestAnimationFrame(measure);
+    }
+
+    measure();
+
+    testTimer = setTimeout(stopMicTest, 30000);
+
+  } catch (e) {
+    if (token !== testGeneration) return;
+    stopMicTest();
+    $('micStatus').textContent = '診断失敗';
+    log(e.name);
+  }
+}
+
+$('test').onclick = () => {
+  if (testing) {
+    stopMicTest();
+  } else {
+    startMicTest();
+  }
+};
+
+// バックグラウンド時の停止
+
+document.addEventListener('visibilitychange', () => {
+  log(document.hidden ? '非表示・停止' : '再表示');
+  if (document.hidden) {
+    stopSpeech();
+    if (testing) stopMicTest();
+  }
+});
+
+window.addEventListener('pagehide', () => {
+  stopSpeech();
+  if (testing) stopMicTest();
+});
+
+// 強制更新
+
+$('update').onclick = () => {
+  stopSpeech();
+  if (testing) stopMicTest();
+
+  location.replace(
+    location.pathname + '?v=' + Date.now()
+  );
+};
+
+log('Ver.1.1.1-rc1');
+log(chromeIOS ? 'iOS Chrome' : '標準');
+window.addEventListener('blur', () => log('フォーカス解除'));
+window.addEventListener('focus', () => log('フォーカス復帰'));
+log(
+  navigator.standalone
+    ? 'Webアプリ起動'
+    : 'ブラウザ起動'
+);
+
+</script>
+</body>
+</html>
